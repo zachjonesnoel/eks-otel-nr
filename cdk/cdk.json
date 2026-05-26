@@ -1,0 +1,53 @@
+{
+  "app": "npx ts-node --prefer-ts-exts bin/app.ts",
+  "watch": {
+    "include": ["**"],
+    "exclude": [
+      "README.md",
+      "cdk*.json",
+      "**/*.d.ts",
+      "**/*.js",
+      "tsconfig.json",
+      "package*.json",
+      "node_modules",
+      "test"
+    ]
+  },
+  "context": {
+    "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
+    "@aws-cdk/core:checkSecretUsage": true,
+    "@aws-cdk/aws-iam:minimizePolicies": true,
+    "@aws-cdk/aws-eks:kubectlLayer": "v32",
+
+    "staging": {
+      "env": "staging",
+      "clusterName": "eks-otel-nr-staging",
+      "nodeInstanceType": "t3.xlarge",
+      "nodeMinSize": 2,
+      "nodeMaxSize": 4,
+      "nodeDesiredSize": 2,
+      "demoNamespace": "otel-demo",
+      "demoReleaseName": "otel-demo",
+      "demoVersion": "0.36.0",
+      "nrClusterName": "eks-otel-nr-staging",
+      "nrLicenseKeyParam": "/eks-otel-nr/staging/nr-license-key",
+      "nrApiKeyParam": "/eks-otel-nr/staging/nr-api-key",
+      "nrAccountIdParam": "/eks-otel-nr/staging/nr-account-id"
+    },
+    "production": {
+      "env": "production",
+      "clusterName": "eks-otel-nr-production",
+      "nodeInstanceType": "t3.2xlarge",
+      "nodeMinSize": 3,
+      "nodeMaxSize": 6,
+      "nodeDesiredSize": 3,
+      "demoNamespace": "otel-demo",
+      "demoReleaseName": "otel-demo",
+      "demoVersion": "0.36.0",
+      "nrClusterName": "eks-otel-nr-production",
+      "nrLicenseKeyParam": "/eks-otel-nr/production/nr-license-key",
+      "nrApiKeyParam": "/eks-otel-nr/production/nr-api-key",
+      "nrAccountIdParam": "/eks-otel-nr/production/nr-account-id"
+    }
+  }
+}

@@ -1,0 +1,42 @@
+# Scenario: high-latency
+#
+# What it does:
+#   adManualGc    = ON    — triggers manual GC in the ad service, causing
+#                           latency spikes (GC pauses) visible in traces.
+#   imageSlowLoad = 10sec — introduces a 10-second delay on product images,
+#                           degrading frontend Web Vitals (LCP).
+#
+# What to observe in New Relic:
+#   - APM: ad-service p95/p99 latency spike; error rate remains low.
+#   - Browser: LCP / FCP regressions in the Webstore frontend entity.
+#   - Traces: long GC pause spans inside ad-service.
+#   - Alerts: latency SLO breach if configured.
+#
+# Apply:  kubectl apply -f k8s/feature-flags/scenarios/high-latency.yaml -n otel-demo
+# Revert: kubectl apply -f k8s/feature-flags/scenarios/baseline.yaml -n otel-demo
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flagd-config
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: opentelemetry-demo
+    scenario: high-latency
+data:
+  demo.flagd.json: |
+    {
+      "$schema": "https://flagd.dev/schema/v0/flags.json",
+      "flags": {
+        "adFailure":                  { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off"  },
+        "adManualGc":                 { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "on"   },
+        "adHighCpu":                  { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off"  },
+        "cartFailure":                { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off"  },
+        "productCatalogFailure":      { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off"  },
+        "recommendationCacheFailure": { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off"  },
+        "paymentFailure":             { "state": "ENABLED", "variants": { "100%": 1, "90%": 0.95, "75%": 0.75, "50%": 0.5, "25%": 0.25, "10%": 0.1, "off": 0 }, "defaultVariant": "off" },
+        "paymentUnreachable":         { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off"  },
+        "kafkaQueueProblems":         { "state": "ENABLED", "variants": { "on": 100, "off": 0 },        "defaultVariant": "off"  },
+        "loadGeneratorFloodHomepage": { "state": "ENABLED", "variants": { "on": 100, "off": 0 },        "defaultVariant": "off"  },
+        "imageSlowLoad":              { "state": "ENABLED", "variants": { "10sec": 10000, "5sec": 5000, "off": 0 }, "defaultVariant": "10sec" }
+      }
+    }

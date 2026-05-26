@@ -1,0 +1,41 @@
+# Scenario: payment-failure
+#
+# What it does:
+#   paymentUnreachable = ON — payment service returns a connection-refused
+#                             error on every charge attempt. Orders appear
+#                             stuck in "processing".
+#
+# What to observe in New Relic:
+#   - APM: payment-service error rate -> 100%; checkout shows downstream errors.
+#   - Distributed Tracing: checkout->payment spans all show connection errors.
+#   - Logs: payment service logs connection refused / timeout entries.
+#   - Business impact: zero successful checkouts during the scenario window.
+#
+# Apply:  kubectl apply -f k8s/feature-flags/scenarios/payment-failure.yaml -n otel-demo
+# Revert: kubectl apply -f k8s/feature-flags/scenarios/baseline.yaml -n otel-demo
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flagd-config
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: opentelemetry-demo
+    scenario: payment-failure
+data:
+  demo.flagd.json: |
+    {
+      "$schema": "https://flagd.dev/schema/v0/flags.json",
+      "flags": {
+        "adFailure":                  { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off" },
+        "adManualGc":                 { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off" },
+        "adHighCpu":                  { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off" },
+        "cartFailure":                { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off" },
+        "productCatalogFailure":      { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off" },
+        "recommendationCacheFailure": { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off" },
+        "paymentFailure":             { "state": "ENABLED", "variants": { "100%": 1, "90%": 0.95, "75%": 0.75, "50%": 0.5, "25%": 0.25, "10%": 0.1, "off": 0 }, "defaultVariant": "off" },
+        "paymentUnreachable":         { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "on"  },
+        "kafkaQueueProblems":         { "state": "ENABLED", "variants": { "on": 100, "off": 0 },        "defaultVariant": "off" },
+        "loadGeneratorFloodHomepage": { "state": "ENABLED", "variants": { "on": 100, "off": 0 },        "defaultVariant": "off" },
+        "imageSlowLoad":              { "state": "ENABLED", "variants": { "10sec": 10000, "5sec": 5000, "off": 0 }, "defaultVariant": "off" }
+      }
+    }

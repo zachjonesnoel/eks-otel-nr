@@ -1,0 +1,149 @@
+# nr-k8s-otel-collector Helm values for EKS deployment.
+# The NR license key is read from a pre-created k8s Secret named "newrelic-license-key"
+# (created by CDK / the deploy script before this chart installs).
+#
+# Install:
+#   helm upgrade --install nr-k8s-otel-collector newrelic/nr-k8s-otel-collector \
+#     -n otel-demo -f k8s/helm/nr-k8s-otel-collector.yaml
+
+# Set at deploy time via --set cluster=<name>
+cluster: "eks-otel-nr"
+
+customSecretName: "newrelic-license-key"
+customSecretLicenseKey: "license-key"
+
+# Use the contrib image — NRDOT does not ship the spanmetrics connector
+images:
+  collector:
+    registry: ""
+    repository: otel/opentelemetry-collector-contrib
+    tag: "0.145.0"
+    pullPolicy: IfNotPresent
+
+deployment:
+  configMap:
+    extraConfig:
+      connectors:
+        spanmetrics:
+          metrics_flush_interval: 30s
+          aggregation_temporality: AGGREGATION_TEMPORALITY_DELTA
+          dimensions:
+            - name: http.method
+            - name: http.request.method
+            - name: http.route
+            - name: http.status_code
+            - name: http.response.status_code
+            - name: rpc.system
+            - name: rpc.service
+            - name: rpc.method
+            - name: rpc.response.status_code
+            - name: rpc.status_code
+            - name: db.system
+            - name: db.operation
+            - name: db.sql.table
+            - name: db.system.name
+            - name: error.type
+            - name: server.address
+            - name: net.peer.name
+          exclude_dimensions:
+            - span.name
+            - status.code
+          resource_metrics_key_attributes:
+            - service.name
+            - telemetry.sdk.language
+            - telemetry.sdk.name
+
+      exporters:
+        debug: {}
+
+      processors:
+        filter/python-system-metrics:
+          error_mode: ignore
+          metrics:
+            metric:
+              - 'instrumentation_scope.name == "opentelemetry.instrumentation.system_metrics"'
+
+        filter/drop-spanmetrics-services:
+          metrics:
+            datapoint:
+              - >-
+                metric.name == "traces.span.metrics.calls" and
+                not IsMatch(resource.attributes["service.name"],
+                  "(currency|quote|payment|product-reviews|recommendation)")
+              - >-
+                metric.name == "traces.span.metrics.duration" and
+                not IsMatch(resource.attributes["service.name"],
+                  "(currency|quote|payment|product-reviews|recommendation)")
+
+        resource/newrelic_spanmetrics_flag:
+          attributes:
+            - action: upsert
+              key: newrelic.spanmetrics.enabled
+              value: true
+
+        resourcedetection/otel-demo:
+          detectors: [env]
+
+        transform/otel-demo:
+          error_mode: ignore
+          trace_statements:
+            - context: span
+              conditions:
+                - >-
+                  span.kind == SPAN_KIND_SERVER and
+                  resource.attributes["service.name"] == "frontend" and
+                  span.attributes["http.route"] == nil
+              statements:
+                - 'set(span.attributes["http.route"], "/api/cart") where IsMatch(span.attributes["http.target"], "\\/api\\/cart")'
+                - 'set(span.attributes["http.route"], "/api/checkout") where IsMatch(span.attributes["http.target"], "\\/api\\/checkout")'
+                - 'set(span.attributes["http.route"], "/api/products/{productId}") where IsMatch(span.attributes["http.target"], "\\/api\\/products\\/.*")'
+                - 'set(span.attributes["http.route"], "/api/recommendations") where IsMatch(span.attributes["http.target"], "\\/api\\/recommendations")'
+                - 'set(span.attributes["http.route"], "/api/data") where IsMatch(span.attributes["http.target"], "\\/api\\/data.*")'
+
+        resource/otel-demo:
+          attributes:
+            - key: service.instance.id
+              from_attribute: k8s.pod.uid
+              action: insert
+
+      pipelines:
+        metrics/spanmetrics:
+          exporters: [otlphttp/newrelic]
+          processors:
+            - memory_limiter
+            - filter/drop-spanmetrics-services
+            - resource/newrelic_spanmetrics_flag
+            - batch
+          receivers: [spanmetrics]
+
+        metrics/otel-demo:
+          receivers: [otlp]
+          processors:
+            - memory_limiter
+            - filter/python-system-metrics
+            - resourcedetection/otel-demo
+            - resource/otel-demo
+            - k8sattributes/ksm
+            - batch
+          exporters: [otlphttp/newrelic]
+
+        traces/otel-demo:
+          exporters: [spanmetrics, otlphttp/newrelic]
+          processors:
+            - memory_limiter
+            - resourcedetection/otel-demo
+            - resource/otel-demo
+            - transform/otel-demo
+            - k8sattributes/ksm
+            - batch
+          receivers: [otlp]
+
+        logs/otel-demo:
+          receivers: [otlp]
+          processors:
+            - memory_limiter
+            - resourcedetection/otel-demo
+            - resource/otel-demo
+            - transform/otel-demo
+            - batch
+          exporters: [otlphttp/newrelic]

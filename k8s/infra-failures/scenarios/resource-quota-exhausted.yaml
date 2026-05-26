@@ -1,0 +1,115 @@
+# Scenario: resource-quota-exhausted
+#
+# What it does:
+#   Creates a ResourceQuota that allows at most 1 pod / 100m CPU / 128Mi
+#   memory, then a Deployment requesting 5 replicas at 50m / 64Mi each.
+#   The ReplicaSet controller can create at most 1 pod before the quota
+#   is exceeded; subsequent attempts return:
+#       Error creating: pods "..." is forbidden: exceeded quota: infra-fail-quota
+#   The Deployment's status stays at `replicas: 5, available: 1` and the
+#   ReplicaSet emits a `FailedCreate` event on every reconciliation.
+#
+#   IMPORTANT — scoped quota:
+#   Applying a ResourceQuota to the otel-demo namespace would constrain
+#   every workload in it (the demo apps, the NR collector, flagd, ...),
+#   which is not what we want. To isolate the failure to *this* scenario
+#   only, the quota uses `scopeSelector` matching a dedicated PriorityClass.
+#   Only pods that opt in via `priorityClassName: infra-fail-quota-pc`
+#   are counted against the quota. All other pods in the namespace are
+#   unaffected.
+#
+# What to observe in New Relic (NRDOT pipeline):
+#   - K8s event reason `FailedCreate` from a ReplicaSet, with message
+#     containing "exceeded quota: infra-fail-quota".
+#   - Deployment metric: `desired - available > 0` for `infra-fail-quota`,
+#     persistently and without a CrashLoop reason (distinguishes quota
+#     failure from app failure).
+#   - ResourceQuota's used/hard ratio sits at 100% on `pods` /
+#     `requests.cpu` / `requests.memory`.
+#
+# Example NRQL alerts:
+#   FROM Log SELECT count(*)
+#     WHERE k8s.event.reason = 'FailedCreate'
+#     AND message LIKE '%exceeded quota%'
+#     AND k8s.namespace.name = 'otel-demo'
+#     FACET k8s.object.name SINCE 15 minutes ago
+#   -- Critical: count > 5 for any single ReplicaSet
+#
+#   FROM Metric SELECT
+#     latest(k8s.deployment.desired) AS desired,
+#     latest(k8s.deployment.available) AS available
+#   WHERE k8s.deployment.name = 'infra-fail-quota'
+#     AND k8s.namespace.name = 'otel-demo'
+#   SINCE 15 minutes ago
+#   -- Critical: desired - available > 0 for 10+ minutes
+#
+# Apply:   ./scripts/inject-infra-failure.sh resource-quota-exhausted
+# Cleanup: ./scripts/inject-infra-failure.sh cleanup
+#          (cleanup deletes the cluster-scoped PriorityClass too)
+---
+# Cluster-scoped PriorityClass — the ResourceQuota uses this as a scope
+# selector so only Pods that explicitly opt in are constrained.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: infra-fail-quota-pc
+  labels:
+    app.kubernetes.io/part-of: infra-failures
+    infra-failure-scenario: resource-quota-exhausted
+value: 100
+preemptionPolicy: Never
+globalDefault: false
+description: "Used by the resource-quota-exhausted infra-failure scenario."
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: infra-fail-quota
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: infra-failures
+    infra-failure-scenario: resource-quota-exhausted
+spec:
+  hard:
+    pods: "1"
+    requests.cpu: "100m"
+    requests.memory: "128Mi"
+  scopeSelector:
+    matchExpressions:
+      - operator: In
+        scopeName: PriorityClass
+        values: ["infra-fail-quota-pc"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: infra-fail-quota
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: infra-failures
+    infra-failure-scenario: resource-quota-exhausted
+spec:
+  replicas: 5      # quota allows only 1 pod → 4 will be FailedCreate
+  selector:
+    matchLabels:
+      app: infra-fail-quota
+  template:
+    metadata:
+      labels:
+        app: infra-fail-quota
+        infra-failure-scenario: resource-quota-exhausted
+    spec:
+      priorityClassName: infra-fail-quota-pc
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: app
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "3600"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 96Mi

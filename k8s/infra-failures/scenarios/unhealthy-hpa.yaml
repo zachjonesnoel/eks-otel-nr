@@ -1,0 +1,95 @@
+# Scenario: unhealthy-hpa
+#
+# What it does:
+#   Creates an autoscaling/v2 HorizontalPodAutoscaler that targets
+#   CPU utilization on a Deployment whose containers declare NO
+#   `resources.requests.cpu`. Without a CPU request the HPA cannot
+#   compute "% utilization" and the controller fails with
+#   `FailedGetResourceMetric` / `failed to get cpu utilization:
+#   missing request for cpu in container ...`.
+#
+#   The HPA's status condition `ScalingActive` flips to `False` with
+#   reason `FailedGetResourceMetric`, and `AbleToScale` may flip too.
+#   The Deployment continues running at its base replica count — the
+#   HPA never scales it.
+#
+#   This is the single most common HPA pathology in real clusters:
+#   somebody removed `resources.requests` from a chart and broke
+#   autoscaling without breaking the workload itself, so it goes
+#   unnoticed until traffic spikes.
+#
+# What to observe in New Relic:
+#   - HPA condition `ScalingActive=False` with reason
+#     `FailedGetResourceMetric`.
+#   - K8s event stream emits "FailedGetResourceMetric" / "FailedComputeMetricsReplicas"
+#     against `infra-fail-hpa`, repeating every 15-30 s.
+#   - Deployment replica count stays flat at 1 regardless of load.
+#
+# Example NRQL alerts:
+#   FROM Log SELECT count(*)
+#     WHERE k8s.event.reason IN ('FailedGetResourceMetric',
+#                                 'FailedComputeMetricsReplicas')
+#     AND k8s.namespace.name = 'otel-demo'
+#     FACET k8s.object.name SINCE 15 minutes ago
+#   -- Critical: count > 5 for the same HPA in any 10-minute window
+#
+#   FROM Metric SELECT latest(k8s.hpa.current_replicas),
+#                       latest(k8s.hpa.desired_replicas)
+#   WHERE k8s.hpa.name = 'infra-fail-hpa'
+#     AND k8s.namespace.name = 'otel-demo'
+#   SINCE 30 minutes ago
+#   -- Use to confirm desired stays at min_replicas (no scaling action)
+#
+# Apply:   ./scripts/inject-infra-failure.sh unhealthy-hpa
+# Cleanup: ./scripts/inject-infra-failure.sh cleanup
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: infra-fail-hpa
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: infra-failures
+    infra-failure-scenario: unhealthy-hpa
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: infra-fail-hpa
+  template:
+    metadata:
+      labels:
+        app: infra-fail-hpa
+        infra-failure-scenario: unhealthy-hpa
+    spec:
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: app
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent
+          # Tight loop keeps the container alive without consuming much.
+          command: ["sh", "-c", "while true; do sleep 30; done"]
+          # NOTE: deliberately NO resources.requests block — that is what
+          # breaks the HPA. Do not "helpfully" add cpu requests here.
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: infra-fail-hpa
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: infra-failures
+    infra-failure-scenario: unhealthy-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: infra-fail-hpa
+  minReplicas: 1
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50

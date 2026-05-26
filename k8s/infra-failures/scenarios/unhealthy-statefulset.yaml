@@ -1,0 +1,107 @@
+# Scenario: unhealthy-statefulset
+#
+# What it does:
+#   Creates a StatefulSet of 3 replicas with a `volumeClaimTemplates`
+#   entry that requests a `storageClassName` which does not exist in
+#   the cluster (`infra-fail-nonexistent-sc`). Pod-0's PVC
+#   (`data-infra-fail-sts-0`) is created but never bound, so pod-0
+#   stays in Pending forever with the event:
+#       0/N nodes are available: persistent volume claim ... has no
+#       suitable persistent volumes available
+#
+#   Because StatefulSets create pods strictly in order (0 → 1 → 2),
+#   pod-1 and pod-2 are never created. The StatefulSet's
+#   `status.readyReplicas` stays at 0 while `status.replicas` is 1.
+#
+#   This is the classic StatefulSet outage: a storage misconfiguration
+#   blocks the *first* replica, so the entire StatefulSet remains down,
+#   and the ordering guarantee turns the failure of one PVC into the
+#   failure of the whole tier.
+#
+# What to observe in New Relic (NRDOT pipeline):
+#   - StatefulSet metric `replicas_ready` < `replicas` for
+#     `infra-fail-sts`, indefinitely.
+#   - PVC `data-infra-fail-sts-0` reports phase `Pending`.
+#   - K8s event stream emits `FailedScheduling` against pod-0 with
+#     message about no suitable PV; later, `ProvisioningFailed` from
+#     persistentvolume-controller mentioning the missing storage class.
+#   - Pod ordinals 1 and 2 never appear — distinguishes ordering
+#     pathology from a generic Pending pod (which scenario
+#     `pending-resources` already covers).
+#
+# Example NRQL alerts:
+#   FROM Metric SELECT
+#     latest(k8s.statefulset.desired_pods) AS desired,
+#     latest(k8s.statefulset.ready_pods)   AS ready
+#   WHERE k8s.namespace.name = 'otel-demo'
+#     AND k8s.statefulset.name = 'infra-fail-sts'
+#   SINCE 10 minutes ago
+#   -- Critical: ready < desired for 5 of 10 minutes
+#
+#   FROM Log SELECT count(*)
+#     WHERE k8s.event.reason IN ('FailedScheduling','ProvisioningFailed')
+#     AND k8s.namespace.name = 'otel-demo'
+#     AND (message LIKE '%infra-fail-sts%' OR k8s.object.name LIKE '%infra-fail-sts%')
+#     SINCE 15 minutes ago
+#
+# Apply:   ./scripts/inject-infra-failure.sh unhealthy-statefulset
+# Cleanup: ./scripts/inject-infra-failure.sh cleanup
+#          (cleanup also deletes the dangling PVCs; StatefulSets do not
+#           garbage-collect them on their own)
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: infra-fail-sts
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: infra-failures
+    infra-failure-scenario: unhealthy-statefulset
+spec:
+  serviceName: infra-fail-sts          # headless service is intentionally
+                                       # not created — StatefulSets tolerate
+                                       # this for the failure case.
+  replicas: 3
+  selector:
+    matchLabels:
+      app: infra-fail-sts
+  podManagementPolicy: OrderedReady    # default; explicit for clarity:
+                                       # pod-N+1 is not created until pod-N
+                                       # is Ready, which guarantees the
+                                       # ordering pathology above.
+  template:
+    metadata:
+      labels:
+        app: infra-fail-sts
+        infra-failure-scenario: unhealthy-statefulset
+    spec:
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: app
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "3600"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          # The label is what the cleanup command keys off — without it
+          # the dangling PVCs stay in the namespace after `cleanup` runs.
+          infra-failure-scenario: unhealthy-statefulset
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        # This storage class deliberately does not exist; PVCs will stay
+        # Pending and pod-0 will never schedule.
+        storageClassName: infra-fail-nonexistent-sc
+        resources:
+          requests:
+            storage: 1Gi

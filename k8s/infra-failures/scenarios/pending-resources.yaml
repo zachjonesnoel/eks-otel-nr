@@ -1,0 +1,53 @@
+# Scenario: pending-resources
+#
+# What it does:
+#   Requests 2 TiB of memory and 1000 CPU cores — no node in the managed
+#   node group can satisfy this. The scheduler emits FailedScheduling
+#   events with reason "Insufficient memory / Insufficient cpu" and the
+#   pod stays Pending forever.
+#
+# What to observe in New Relic:
+#   - Pod phase = "Pending"; no node assigned.
+#   - K8s event stream emits "FailedScheduling" with the insufficient-
+#     resources message, repeated every backoff cycle.
+#   - This is a common signal of mis-sized requests, of cluster autoscaler
+#     stalls, or of a quota / taint mismatch — alert on it across
+#     workloads, not just this synthetic pod.
+#
+# Example NRQL alerts:
+#   FROM Metric SELECT uniqueCount(k8s.pod.name)
+#     WHERE k8s.pod.phase = 'Pending'
+#     AND k8s.namespace.name = 'otel-demo'
+#     SINCE 10 minutes ago
+#   -- Warning: any pod Pending > 5 minutes
+#
+#   FROM Log SELECT count(*)
+#     WHERE k8s.event.reason = 'FailedScheduling'
+#     FACET k8s.object.name SINCE 10 minutes ago
+#   -- Critical: count > 3 for the same pod
+#
+# Apply:   ./scripts/inject-infra-failure.sh pending-resources
+# Cleanup: ./scripts/inject-infra-failure.sh cleanup
+apiVersion: v1
+kind: Pod
+metadata:
+  name: infra-fail-pending
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: infra-failures
+    infra-failure-scenario: pending-resources
+spec:
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 5
+  containers:
+    - name: greedy
+      image: busybox:1.36
+      imagePullPolicy: IfNotPresent
+      command: ["sleep", "3600"]
+      resources:
+        requests:
+          cpu: "1000"        # 1000 cores — unschedulable on any single node
+          memory: 2000Gi     # 2 TiB — ditto
+        limits:
+          cpu: "1000"
+          memory: 2000Gi

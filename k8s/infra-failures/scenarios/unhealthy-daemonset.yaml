@@ -1,0 +1,90 @@
+# Scenario: unhealthy-daemonset
+#
+# What it does:
+#   Schedules a DaemonSet on every node in the cluster. The container
+#   process is fine (`sleep 3600`) but the liveness probe always exits 1,
+#   so every replica enters CrashLoopBackOff. The DaemonSet's
+#   `status.numberReady` stays below `status.desiredNumberScheduled`,
+#   `numberUnavailable` is non-zero, and one Unhealthy event fires per
+#   node per failure cycle.
+#
+#   This is the canonical "agent not running on every node" pattern —
+#   the same shape you would see if a real DaemonSet (log collector,
+#   CSI driver, NRDOT collector) had a bad config or a missing volume
+#   on a subset of nodes.
+#
+# What to observe in New Relic (NRDOT pipeline):
+#   - DaemonSet metric `numberReady` < `desiredNumberScheduled` for
+#     `infra-fail-ds`.
+#   - K8s event stream emits "Unhealthy" with message
+#       "Liveness probe failed: ..." per pod, repeating.
+#   - Pod restart counts climb steadily across all nodes simultaneously.
+#
+# Example NRQL alerts (adjust attribute names to your account's mapping):
+#   FROM Metric SELECT
+#     latest(k8s.daemonset.desired_scheduled_nodes) AS desired,
+#     latest(k8s.daemonset.ready_nodes) AS ready
+#   WHERE k8s.namespace.name = 'otel-demo'
+#     AND k8s.daemonset.name = 'infra-fail-ds'
+#   SINCE 10 minutes ago
+#   -- Critical: ready < desired for 5 of 10 minutes
+#
+#   FROM Log SELECT count(*)
+#     WHERE k8s.event.reason = 'Unhealthy'
+#     AND k8s.object.kind = 'Pod'
+#     AND k8s.namespace.name = 'otel-demo'
+#     FACET k8s.object.name SINCE 10 minutes ago
+#
+# Apply:   ./scripts/inject-infra-failure.sh unhealthy-daemonset
+# Cleanup: ./scripts/inject-infra-failure.sh cleanup
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: infra-fail-ds
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: infra-failures
+    infra-failure-scenario: unhealthy-daemonset
+spec:
+  selector:
+    matchLabels:
+      app: infra-fail-ds
+  template:
+    metadata:
+      labels:
+        app: infra-fail-ds
+        infra-failure-scenario: unhealthy-daemonset
+    spec:
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 5
+      tolerations:
+        # Schedule on every linux node, including any tainted system nodes
+        # the cluster may have. Most managed node groups are untainted, but
+        # we tolerate the common ones so the DaemonSet truly hits all nodes.
+        - operator: Exists
+      containers:
+        - name: dsfail
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "3600"]
+          livenessProbe:
+            exec:
+              command: ["false"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 2
+            timeoutSeconds: 2
+          readinessProbe:
+            exec:
+              command: ["false"]
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 2
+            timeoutSeconds: 2
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi

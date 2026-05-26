@@ -1,0 +1,36 @@
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Claude
+.claude/
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# CDK
+cdk/cdk.out/
+cdk/.cdk.staging/
+cdk.out/
+.cdk.staging/
+
+# TypeScript build output
+cdk/*.js
+cdk/*.d.ts
+cdk/lib/*.js
+cdk/lib/*.d.ts
+cdk/bin/*.js
+cdk/bin/*.d.ts
+cdk/lambda/**/*.js
+cdk/lambda/**/*.d.ts
+*.tsbuildinfo
+
+# Editors / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp

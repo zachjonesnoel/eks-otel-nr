@@ -1,0 +1,26 @@
+{
+  "name": "eks-otel-nr",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w",
+    "cdk": "cdk",
+    "deploy:staging": "cdk deploy --all -c environment=staging",
+    "deploy:production": "cdk deploy --all -c environment=production",
+    "destroy:staging": "cdk destroy --all -c environment=staging",
+    "destroy:production": "cdk destroy --all -c environment=production",
+    "diff": "cdk diff --all"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.170.0",
+    "constructs": "^10.0.0",
+    "@aws-cdk/lambda-layer-kubectl-v32": "^2.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "aws-cdk": "^2.170.0",
+    "typescript": "~5.7.0",
+    "esbuild": "^0.24.0"
+  }
+}

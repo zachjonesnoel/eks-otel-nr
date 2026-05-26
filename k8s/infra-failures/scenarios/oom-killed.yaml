@@ -1,0 +1,60 @@
+# Scenario: oom-killed
+#
+# What it does:
+#   Runs a stress container that allocates ~150 MiB of RSS while the
+#   container memory limit is 64 MiB. The kernel OOM-killer terminates
+#   the process; the kubelet records the container's last termination
+#   reason as "OOMKilled" and the Deployment restarts it on a loop.
+#
+# What to observe in New Relic (NRDOT pipeline):
+#   - K8s pod restart count climbs continuously for `infra-fail-oom`.
+#   - Container last-state reason = "OOMKilled".
+#   - K8s event stream emits "OOMKilling" / "BackOff" reasons.
+#
+# Example NRQL alerts (adjust attribute names to match your account's mapping):
+#   FROM Metric SELECT max(k8s.container.restarts)
+#     WHERE k8s.namespace.name = 'otel-demo' AND k8s.pod.name LIKE 'infra-fail-oom%'
+#     FACET k8s.pod.name SINCE 5 minutes ago
+#   -- Critical: max(k8s.container.restarts) > 3 for 2 of 3 minutes
+#
+#   FROM Log SELECT count(*)
+#     WHERE k8s.event.reason = 'OOMKilling'
+#     FACET k8s.object.name SINCE 10 minutes ago
+#
+# Apply:   ./scripts/inject-infra-failure.sh oom-killed
+# Cleanup: ./scripts/inject-infra-failure.sh cleanup
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: infra-fail-oom
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: infra-failures
+    infra-failure-scenario: oom-killed
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: infra-fail-oom
+  template:
+    metadata:
+      labels:
+        app: infra-fail-oom
+        infra-failure-scenario: oom-killed
+    spec:
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: stress
+          image: polinux/stress:1.0.4
+          imagePullPolicy: IfNotPresent
+          # Allocate 150 MiB; container is capped at 64 MiB → OOMKilled.
+          command: ["stress"]
+          args: ["--vm", "1", "--vm-bytes", "150M", "--vm-hang", "1", "--quiet"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi

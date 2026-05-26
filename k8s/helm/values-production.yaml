@@ -1,0 +1,121 @@
+# Helm values overlay for the production environment.
+# Higher resource limits and replica counts for production load.
+
+default:
+  env:
+    - name: OTEL_SERVICE_NAME
+      valueFrom:
+        fieldRef:
+          apiVersion: v1
+          fieldPath: "metadata.labels['app.kubernetes.io/component']"
+    - name: OTEL_POD_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.name
+    - name: OTEL_POD_UID
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.uid
+    - name: OTEL_K8S_CONTAINER_NAME
+      valueFrom:
+        fieldRef:
+          apiVersion: v1
+          fieldPath: "metadata.labels['app.kubernetes.io/component']"
+    - name: OTEL_NAMESPACE_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.namespace
+    - name: OTEL_CLUSTER_NAME
+      value: eks-otel-nr-production
+    - name: OTEL_COLLECTOR_NAME
+      value: nr-k8s-otel-collector-gateway
+    - name: OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE
+      value: delta
+    - name: OTEL_METRIC_EXPORT_INTERVAL
+      value: "10000"
+    - name: OTEL_RESOURCE_ATTRIBUTES
+      value: >-
+        service.name=$(OTEL_SERVICE_NAME),
+        service.namespace=opentelemetry-demo,
+        service.instance.id=$(OTEL_POD_NAME),
+        k8s.container.name=$(OTEL_K8S_CONTAINER_NAME),
+        k8s.pod.name=$(OTEL_POD_NAME),
+        k8s.pod.uid=$(OTEL_POD_UID),
+        k8s.namespace.name=$(OTEL_NAMESPACE_NAME),
+        k8s.cluster.name=eks-otel-nr-production,
+        deployment.environment=production
+
+components:
+  accounting:
+    replicaCount: 2
+    resources:
+      limits:
+        memory: 500Mi
+      requests:
+        memory: 300Mi
+
+  checkout:
+    replicaCount: 2
+    resources:
+      limits:
+        memory: 200Mi
+      requests:
+        memory: 100Mi
+
+  frontend:
+    replicaCount: 2
+    resources:
+      limits:
+        memory: 400Mi
+      requests:
+        memory: 200Mi
+
+  product-catalog:
+    replicaCount: 2
+    resources:
+      limits:
+        memory: 150Mi
+      requests:
+        memory: 80Mi
+    env:
+      - name: PRODUCT_CATALOG_PORT
+        value: "8080"
+      - name: FLAGD_HOST
+        value: flagd
+      - name: FLAGD_PORT
+        value: "8013"
+      - name: GOMEMLIMIT
+        value: 120MiB
+      - name: DB_CONNECTION_STRING
+        value: postgres://otelu:otelp@postgresql/otel?sslmode=disable
+      - name: OTEL_SEMCONV_STABILITY_OPT_IN
+        value: database
+      - name: OTEL_EXPORTER_OTLP_ENDPOINT
+        value: http://$(OTEL_COLLECTOR_NAME):4317
+
+  cart:
+    replicaCount: 2
+    resources:
+      limits:
+        memory: 200Mi
+      requests:
+        memory: 100Mi
+
+  payment:
+    replicaCount: 2
+    resources:
+      limits:
+        memory: 200Mi
+      requests:
+        memory: 100Mi
+
+opensearch:
+  enabled: false
+grafana:
+  enabled: false
+prometheus:
+  enabled: false
+jaeger:
+  enabled: false
+opentelemetry-collector:
+  enabled: false

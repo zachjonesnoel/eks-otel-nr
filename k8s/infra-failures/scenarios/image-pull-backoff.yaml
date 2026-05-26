@@ -1,0 +1,63 @@
+# Scenario: image-pull-backoff
+#
+# What it does:
+#   References an image that does not exist on docker.io. The kubelet
+#   tries to pull, gets a 404, transitions through ErrImagePull and
+#   settles in ImagePullBackOff with exponential retries.
+#
+# What to observe in New Relic:
+#   - Container `waiting.reason` = "ImagePullBackOff" (or "ErrImagePull"
+#     during the very first attempts).
+#   - Pod stuck Pending → no Ready conditions.
+#   - K8s event stream emits "Failed" with message
+#       "Failed to pull image ... not found".
+#
+# Example NRQL alerts:
+#   FROM Metric SELECT uniqueCount(k8s.pod.name)
+#     WHERE k8s.container.status_waiting_reason
+#       IN ('ImagePullBackOff', 'ErrImagePull')
+#     AND k8s.namespace.name = 'otel-demo'
+#     SINCE 5 minutes ago
+#   -- Critical: result > 0 for 5 of 10 minutes
+#
+#   FROM Log SELECT latest(k8s.event.message)
+#     WHERE k8s.event.reason = 'Failed'
+#     AND k8s.event.message LIKE '%pull%'
+#     FACET k8s.object.name SINCE 15 minutes ago
+#
+# Apply:   ./scripts/inject-infra-failure.sh image-pull-backoff
+# Cleanup: ./scripts/inject-infra-failure.sh cleanup
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: infra-fail-image-pull
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: infra-failures
+    infra-failure-scenario: image-pull-backoff
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: infra-fail-image-pull
+  template:
+    metadata:
+      labels:
+        app: infra-fail-image-pull
+        infra-failure-scenario: image-pull-backoff
+    spec:
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: phantom
+          # No registry prefix → docker.io. Tag and repo do not exist.
+          image: nrcorp-this-image-does-not-exist:v0.0.1-phantom
+          imagePullPolicy: Always
+          command: ["sleep", "3600"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi

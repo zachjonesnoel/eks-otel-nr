@@ -1,0 +1,47 @@
+# Scenario: cascading-failure
+#
+# What it does:
+#   Activates multiple failure flags simultaneously to simulate a realistic
+#   incident where one service degradation propagates through the stack:
+#
+#   productCatalogFailure      = ON    — root cause
+#   recommendationCacheFailure = ON    — secondary blast radius
+#   adFailure                  = ON    — tertiary
+#   kafkaQueueProblems         = on    — accounting/fraud backlog grows
+#   imageSlowLoad              = 10sec — compounds frontend degradation
+#
+# What to observe in New Relic:
+#   - Service map shows multiple red nodes; Change Tracking marker marks onset.
+#   - Traces: see the error propagation path from catalog -> recommendation -> ad.
+#   - Kafka consumer-group lag alert fires after ~2 minutes.
+#   - Error rate SLOs breached on 4+ services.
+#   - Use NR AI / Lookout to identify product-catalog as the root cause.
+#
+# Apply:  kubectl apply -f k8s/feature-flags/scenarios/cascading-failure.yaml -n otel-demo
+# Revert: kubectl apply -f k8s/feature-flags/scenarios/baseline.yaml -n otel-demo
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flagd-config
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: opentelemetry-demo
+    scenario: cascading-failure
+data:
+  demo.flagd.json: |
+    {
+      "$schema": "https://flagd.dev/schema/v0/flags.json",
+      "flags": {
+        "adFailure":                  { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "on"    },
+        "adManualGc":                 { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off"   },
+        "adHighCpu":                  { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off"   },
+        "cartFailure":                { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off"   },
+        "productCatalogFailure":      { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "on"    },
+        "recommendationCacheFailure": { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "on"    },
+        "paymentFailure":             { "state": "ENABLED", "variants": { "100%": 1, "90%": 0.95, "75%": 0.75, "50%": 0.5, "25%": 0.25, "10%": 0.1, "off": 0 }, "defaultVariant": "off" },
+        "paymentUnreachable":         { "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off"   },
+        "kafkaQueueProblems":         { "state": "ENABLED", "variants": { "on": 100, "off": 0 },        "defaultVariant": "on"    },
+        "loadGeneratorFloodHomepage": { "state": "ENABLED", "variants": { "on": 100, "off": 0 },        "defaultVariant": "off"   },
+        "imageSlowLoad":              { "state": "ENABLED", "variants": { "10sec": 10000, "5sec": 5000, "off": 0 }, "defaultVariant": "10sec" }
+      }
+    }

@@ -1,0 +1,81 @@
+# Scenario: probe-failure
+#
+# What it does:
+#   The container process is fine (`sleep 3600`) but the liveness probe
+#   execs `false`, which always exits 1. After 2 consecutive failures
+#   (~10 s in) the kubelet kills and restarts the container with reason
+#   "Liveness probe failed". Restart-loop ensues.
+#
+#   The readiness probe also runs `false`, so the pod never reaches
+#   Ready=True — it would be removed from any Service endpoints if it
+#   were behind a Service.
+#
+# What to observe in New Relic:
+#   - Pod restart count climbs (driven by liveness, not by application
+#     crashes — a key distinction).
+#   - K8s event stream emits "Unhealthy" with message
+#       "Liveness probe failed: ..." and "Readiness probe failed: ...".
+#   - Pod's `status.conditions[type=Ready]` stays False indefinitely.
+#
+# Example NRQL alerts:
+#   FROM Log SELECT count(*)
+#     WHERE k8s.event.reason = 'Unhealthy'
+#     AND k8s.namespace.name = 'otel-demo'
+#     FACET k8s.object.name SINCE 10 minutes ago
+#   -- Critical: count > 5 in a 5-minute window
+#
+#   FROM Metric SELECT max(k8s.pod.ready)
+#     WHERE k8s.namespace.name = 'otel-demo'
+#     AND k8s.pod.name LIKE 'infra-fail-probe%'
+#     SINCE 10 minutes ago
+#   -- Critical: max < 1 for 5 of 10 minutes (i.e., never Ready)
+#
+# Apply:   ./scripts/inject-infra-failure.sh probe-failure
+# Cleanup: ./scripts/inject-infra-failure.sh cleanup
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: infra-fail-probe
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: infra-failures
+    infra-failure-scenario: probe-failure
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: infra-fail-probe
+  template:
+    metadata:
+      labels:
+        app: infra-fail-probe
+        infra-failure-scenario: probe-failure
+    spec:
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: probefail
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "3600"]
+          livenessProbe:
+            exec:
+              command: ["false"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 2
+            timeoutSeconds: 2
+          readinessProbe:
+            exec:
+              command: ["false"]
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 2
+            timeoutSeconds: 2
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi

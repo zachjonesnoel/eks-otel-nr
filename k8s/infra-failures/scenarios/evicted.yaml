@@ -1,0 +1,65 @@
+# Scenario: evicted
+#
+# What it does:
+#   Sets ephemeral-storage limit to 50 MiB and writes 200 MiB to /tmp.
+#   The kubelet's eviction monitor (default scan ~10 s) detects the
+#   over-limit container and evicts the pod with reason "Evicted" and
+#   message "ephemeral-storage limit exceeded".
+#
+#   Because restartPolicy is Never, the evicted pod sticks around in
+#   the API in Failed phase — useful for forensic dashboards.
+#   Re-applying the manifest creates a fresh pod that gets evicted
+#   again.
+#
+# What to observe in New Relic:
+#   - Pod phase = "Failed", reason = "Evicted".
+#   - K8s event stream emits "Evicted" with the limit-exceeded message.
+#   - This is the same signal kubelet uses for *node-pressure* evictions
+#     (DiskPressure, MemoryPressure), so the same alert catches both
+#     local-limit and node-level pressure events.
+#
+# Example NRQL alerts:
+#   FROM Log SELECT count(*)
+#     WHERE k8s.event.reason = 'Evicted'
+#     FACET k8s.object.name, k8s.namespace.name SINCE 30 minutes ago
+#   -- Critical: count > 0 in a 5-minute window (any eviction is notable)
+#
+#   FROM Metric SELECT uniqueCount(k8s.pod.name)
+#     WHERE k8s.pod.phase = 'Failed'
+#     AND k8s.pod.status_reason = 'Evicted'
+#     SINCE 30 minutes ago
+#   -- Critical: result > 0 sustained
+#
+# Apply:   ./scripts/inject-infra-failure.sh evicted
+# Cleanup: ./scripts/inject-infra-failure.sh cleanup
+apiVersion: v1
+kind: Pod
+metadata:
+  name: infra-fail-evicted
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: infra-failures
+    infra-failure-scenario: evicted
+spec:
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 5
+  containers:
+    - name: filler
+      image: busybox:1.36
+      imagePullPolicy: IfNotPresent
+      command: ["sh", "-c"]
+      args:
+        - |
+          echo "Filling /tmp to trigger ephemeral-storage eviction..."
+          dd if=/dev/zero of=/tmp/ballast bs=1M count=200 status=none
+          echo "Wrote 200 MiB; awaiting eviction (kubelet eviction monitor runs every ~10s)..."
+          sleep 3600
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+          ephemeral-storage: 50Mi
+        limits:
+          cpu: 50m
+          memory: 32Mi
+          ephemeral-storage: 50Mi
